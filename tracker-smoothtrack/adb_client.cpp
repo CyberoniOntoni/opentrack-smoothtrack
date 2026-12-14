@@ -22,13 +22,45 @@
 
 namespace {
 
-// Set by adb_client::restart() for the length of the call, so that a reconnect
-// stops at once when tracking is stopped. Cleanup commands never see it.
+// The cancel check of the adb_client call in progress on this thread, if it
+// was given one: adb commands then stop waiting as soon as it returns true,
+// so stopping tracking never waits on a slow or stuck ADB server.
 thread_local const std::function<bool()>* t_cancelled = nullptr;
 
 bool cancel_requested()
 {
     return t_cancelled && (*t_cancelled)();
+}
+
+// Sets the cancel check for the length of a call. A call without one keeps
+// the check of the call around it.
+struct cancel_scope
+{
+    explicit cancel_scope(const std::function<bool()>& f) : saved(t_cancelled)
+    {
+        if (f)
+            t_cancelled = &f;
+    }
+    ~cancel_scope() { t_cancelled = saved; }
+    cancel_scope(const cancel_scope&) = delete;
+    cancel_scope& operator=(const cancel_scope&) = delete;
+
+    const std::function<bool()>* saved;
+};
+
+// QProcess::waitForStarted, in short steps that check for a cancel
+bool wait_started(QProcess& proc, int timeout_ms)
+{
+    QElapsedTimer timer;
+    timer.start();
+    for (;;)
+    {
+        const int remaining = qMax(0, timeout_ms - static_cast<int>(timer.elapsed()));
+        if (proc.waitForStarted(qMin(remaining, 100)))
+            return true;
+        if (proc.state() == QProcess::NotRunning || timer.elapsed() >= timeout_ms || cancel_requested())
+            return false;
+    }
 }
 
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
@@ -77,7 +109,7 @@ bool run_adb_cmd(const QString& adb_path, const QStringList& args, int timeout_m
     timer.start();
     proc.start(adb_path, args);
 
-    if (!proc.waitForStarted(qMin(timeout_ms, 5000)))
+    if (!wait_started(proc, qMin(timeout_ms, 5000)))
     {
         proc.kill();
         proc.waitForFinished(200);
@@ -390,8 +422,10 @@ adb_client::~adb_client()
     stop();
 }
 
-bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg)
+bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg,
+                       const std::function<bool()>& cancelled)
 {
+    cancel_scope scope(cancelled);
     stop();
 
     active_adb = adb_path;
@@ -422,6 +456,7 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
 bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg,
                          const std::function<bool()>& cancelled)
 {
+    cancel_scope scope(cancelled);
     stop_relay();
 
     if (active_adb.isEmpty() || !QFileInfo::exists(active_adb))
@@ -431,28 +466,23 @@ bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg,
         return false;
     }
 
-    bool ok = false;
+    // returns at once if the server is still up; if this brings it back,
+    // stop() shuts it down again as it would after start()
+    const bool server_was_up = adb_server_listening();
+    QString err_str;
+    if (!run_adb_cmd(active_adb, {"start-server"}, START_SERVER_TIMEOUT_MS, nullptr, &err_str))
     {
-        // only these steps can be cancelled; cleanup below always runs fully
-        struct cancel_scope
-        {
-            explicit cancel_scope(const std::function<bool()>& f) { t_cancelled = f ? &f : nullptr; }
-            ~cancel_scope() { t_cancelled = nullptr; }
-        } scope(cancelled);
-
-        // returns at once if the server is still up
-        QString err_str;
-        if (!run_adb_cmd(active_adb, {"start-server"}, START_SERVER_TIMEOUT_MS, nullptr, &err_str))
-        {
-            if (error_msg)
-                *error_msg = QObject::tr("Failed to start ADB server: %1")
-                                 .arg(err_str.trimmed().isEmpty() ? "Unknown error" : err_str.trimmed());
-        }
-        else
-            ok = start_relay(udp_port, tcp_port, error_msg);
+        if (!server_was_up)
+            started_adb_server = true;
+        if (error_msg)
+            *error_msg = QObject::tr("Failed to start ADB server: %1")
+                             .arg(err_str.trimmed().isEmpty() ? "Unknown error" : err_str.trimmed());
+        return false;
     }
+    if (!server_was_up)
+        started_adb_server = true;
 
-    if (!ok)
+    if (!start_relay(udp_port, tcp_port, error_msg))
     {
         stop_relay();
         return false;
@@ -517,7 +547,7 @@ bool adb_client::start_relay(int udp_port, int tcp_port, QString* error_msg)
                       with_serial(active_serial,
                                   {"shell", "/data/local/tmp/st-relay",
                                    QString::number(udp_port), QString::number(tcp_port)}));
-    if (!relay_proc->waitForStarted(DEFAULT_TIMEOUT_MS))
+    if (!wait_started(*relay_proc, DEFAULT_TIMEOUT_MS))
     {
         if (error_msg)
             *error_msg = QObject::tr("Failed to start '%1': %2")
@@ -542,8 +572,10 @@ bool adb_client::start_relay(int udp_port, int tcp_port, QString* error_msg)
     return true;
 }
 
-void adb_client::stop_relay()
+void adb_client::stop_relay(const std::function<bool()>& cancelled)
 {
+    cancel_scope scope(cancelled);
+
     if (relay_proc)
     {
         if (relay_proc->state() != QProcess::NotRunning)
@@ -560,8 +592,13 @@ void adb_client::stop_relay()
 
     if (reverse_installed && active_port > 0 && !active_adb.isEmpty() && QFileInfo::exists(active_adb))
     {
+        // once cancelled, keep the state so that stop() cleans up the phone
+        if (cancel_requested())
+            return;
         kill_device_relay(active_adb, active_serial);
         remove_reverse(active_adb, active_port, active_serial);
+        if (cancel_requested())
+            return;
     }
 
     reverse_installed = false;
@@ -569,8 +606,9 @@ void adb_client::stop_relay()
     active_port = 0;
 }
 
-void adb_client::stop()
+void adb_client::stop(const std::function<bool()>& cancelled)
 {
+    cancel_scope scope(cancelled);
     stop_relay();
 
     if (started_adb_server && !active_adb.isEmpty() && QFileInfo::exists(active_adb))
@@ -592,12 +630,6 @@ bool adb_client::is_running() const
     if (relay_proc->state() != QProcess::NotRunning)
         relay_proc->waitForFinished(0);
     return relay_proc->state() == QProcess::Running;
-}
-
-void adb_client::move_to_thread(QThread* thread)
-{
-    if (relay_proc)
-        relay_proc->moveToThread(thread);
 }
 
 QString adb_client::relay_stderr()

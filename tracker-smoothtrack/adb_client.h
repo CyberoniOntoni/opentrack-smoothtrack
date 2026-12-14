@@ -15,8 +15,6 @@
 #include <functional>
 #include <memory>
 
-class QThread;
-
 class adb_client
 {
 public:
@@ -45,23 +43,24 @@ public:
     adb_client();
     ~adb_client();
 
-    bool start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg);
+    // Each call that takes a cancel check stops waiting on adb as soon as the
+    // check returns true. Call them all from the thread that called start():
+    // the relay process belongs to it.
+    bool start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg,
+               const std::function<bool()>& cancelled = {});
     // After a lost connection: start the relay again on the device, keeping the
-    // ADB server and the adb path from start(). Call from the thread that owns
-    // this client (see move_to_thread). While cancelled() returns true, adb
-    // commands stop waiting and restart() fails at once.
+    // ADB server and the adb path from start().
     bool restart(int udp_port, int tcp_port, QString* error_msg,
                  const std::function<bool()>& cancelled = {});
-    void stop();
+    // End the relay and its adb reverse, keeping the ADB server. If cancelled,
+    // the cleanup on the phone is left for stop().
+    void stop_relay(const std::function<bool()>& cancelled = {});
+    void stop(const std::function<bool()>& cancelled = {});
     bool is_running() const;
     QString relay_stderr();
-    // Hand the relay process to another thread, e.g. the tracker's worker,
-    // which then owns this client. Call from the thread that owns it now.
-    void move_to_thread(QThread* thread);
 
 private:
     bool start_relay(int udp_port, int tcp_port, QString* error_msg);
-    void stop_relay();
 
     QString active_adb;
     QString active_serial;

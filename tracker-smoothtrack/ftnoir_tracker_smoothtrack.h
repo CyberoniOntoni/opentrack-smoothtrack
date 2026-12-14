@@ -17,6 +17,7 @@
 #include <QTcpServer>
 #include <QThread>
 #include <cmath>
+#include <future>
 #include <memory>
 
 #if defined(OPENTRACK_SMOOTHTRACK_HAVE_USBMUXD)
@@ -74,14 +75,15 @@ protected:
     void run() override;
 
 private:
-    module_status start_ios();
-    module_status start_android();
-    bool reconnect_ios(QString* error_detail);
-    bool reconnect_android(QString* error_detail);
+    bool connect_ios(bool first, QString* error_detail);
+    bool connect_android(bool first, QString* error_detail);
+    void release_connection();
 
+    // made, used and released on the worker thread only
     std::unique_ptr<QTcpSocket> sock;
-    QTcpServer server;
     std::unique_ptr<adb_client> adb;
+    std::promise<QString> first_connection; // empty when the first connection worked
+    QString adb_exe;
     double last_recv_pose[6]{};
     // fixed when tracking starts, read by the worker thread
     int platform = PLATFORM_IOS;
