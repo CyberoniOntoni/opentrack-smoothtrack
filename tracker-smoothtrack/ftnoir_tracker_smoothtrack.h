@@ -76,11 +76,16 @@ protected:
 private:
     module_status start_ios();
     module_status start_android();
+    bool reconnect_ios(QString* error_detail);
+    bool reconnect_android(QString* error_detail);
 
     std::unique_ptr<QTcpSocket> sock;
     QTcpServer server;
     std::unique_ptr<adb_client> adb;
     double last_recv_pose[6]{};
+    // fixed when tracking starts, read by the worker thread
+    int platform = PLATFORM_IOS;
+    quint16 android_port = 4242;
     QMutex mutex;
     settings s;
 };

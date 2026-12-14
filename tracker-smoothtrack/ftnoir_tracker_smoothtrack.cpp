@@ -12,6 +12,7 @@
 
 #include <QDebug>
 #include <QElapsedTimer>
+#include <cstdio>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -195,16 +196,110 @@ module_status smoothtrack::start_android()
     client->moveToThread(this);
     sock.reset(client);
 
+    // From here the worker thread owns the connection: it reconnects with its
+    // own listener and restarts the relay itself, so free the port and hand
+    // it the ADB client.
+    server.close();
+    adb->move_to_thread(this);
+
     start();
     return status_ok();
 }
 
 module_status smoothtrack::start_tracker(QFrame*)
 {
-    if (s.platform == PLATFORM_ANDROID)
+    platform = int(s.platform) == PLATFORM_ANDROID ? PLATFORM_ANDROID : PLATFORM_IOS;
+    android_port = static_cast<quint16>(int(s.android_port));
+
+    if (platform == PLATFORM_ANDROID)
         return start_android();
     else
         return start_ios();
+}
+
+// The reconnect functions run on the worker thread, so everything they make
+// (socket, listener, relay process) belongs to it.
+
+bool smoothtrack::reconnect_ios(QString* error_detail)
+{
+#if defined(OPENTRACK_SMOOTHTRACK_HAVE_USBMUXD)
+    const qintptr fd = connect_usbmuxd(smoothtrack_ios_port, error_detail);
+    if (fd < 0)
+        return false;
+
+    auto socket = std::make_unique<QTcpSocket>();
+    if (!socket->setSocketDescriptor(fd))
+    {
+        *error_detail = socket->errorString();
+        close_native_fd(fd);
+        return false;
+    }
+    sock = std::move(socket);
+    return true;
+#else
+    *error_detail = QStringLiteral("iOS USB support was not compiled in this build");
+    return false;
+#endif
+}
+
+bool smoothtrack::reconnect_android(QString* error_detail)
+{
+    if (!adb)
+    {
+        *error_detail = QStringLiteral("ADB client is gone");
+        return false;
+    }
+
+    QTcpServer listener;
+    if (!listener.listen(QHostAddress::LocalHost, android_port))
+    {
+        *error_detail = QStringLiteral("can't listen on port %1: %2")
+                            .arg(android_port)
+                            .arg(listener.errorString());
+        return false;
+    }
+
+    if (!adb->restart(android_port, android_port, error_detail))
+        return false;
+
+    QElapsedTimer waited;
+    waited.start();
+    while (!listener.waitForNewConnection(250))
+    {
+        if (isInterruptionRequested())
+        {
+            *error_detail = QStringLiteral("stopped");
+            return false;
+        }
+        if (!adb->is_running())
+        {
+            const QString detail = adb->relay_stderr();
+            *error_detail = detail.isEmpty() ? QStringLiteral("the relay on the phone exited") : detail;
+            return false;
+        }
+        if (waited.elapsed() > 7000)
+        {
+            *error_detail = QStringLiteral("timed out waiting for the relay on the phone");
+            return false;
+        }
+    }
+
+    QTcpSocket* client = listener.nextPendingConnection();
+    if (!client)
+    {
+        *error_detail = QStringLiteral("couldn't accept the relay connection");
+        return false;
+    }
+    client->setParent(nullptr);
+    sock.reset(client);
+    return true;
+}
+
+// error texts can hold several lines of troubleshooting steps; the log gets the first
+static std::string first_line(const QString& text)
+{
+    const QString line = text.section(QLatin1Char('\n'), 0, 0).trimmed();
+    return line.isEmpty() ? std::string("unknown error") : line.toStdString();
 }
 
 static void log_lines(std::vector<std::string>& lines)
@@ -219,27 +314,83 @@ void smoothtrack::run()
     QElapsedTimer clock;
     clock.start();
     rate_monitor rate;
+    // a connection that keeps dropping logs at most one "lost" line per 10 s,
+    // each followed by its "reconnected" line, and failed attempts one line
+    // a minute
+    line_limiter lost_lines(10000);
+    line_limiter retry_lines(60000);
     std::vector<std::string> lines;
+    qint64 lost_at = -1;
+    bool lost_logged = false;
     rate.start(clock.elapsed());
 
-    while (!isInterruptionRequested() && sock && sock->state() == QAbstractSocket::ConnectedState)
-    {
-        if (!sock->waitForReadyRead(100))
+    auto connection_lost = [&](const QString& why) {
+        lost_at = clock.elapsed();
+        lost_logged = lost_lines.push(lost_at,
+                                      "smoothtrack: connection lost (" + first_line(why) + "), reconnecting",
+                                      lines);
+        log_lines(lines);
+        if (sock)
         {
-            if (sock->state() != QAbstractSocket::ConnectedState)
-            {
-                qDebug() << "smoothtrack: socket disconnected:" << sock->errorString();
+            sock->abort();
+            sock.reset();
+        }
+    };
+
+    while (!isInterruptionRequested())
+    {
+        if (!sock || sock->state() != QAbstractSocket::ConnectedState)
+        {
+            if (sock)
+                connection_lost(sock->errorString());
+
+            QString why;
+            const bool ok = platform == PLATFORM_ANDROID ? reconnect_android(&why)
+                                                         : reconnect_ios(&why);
+            if (isInterruptionRequested())
                 break;
+
+            if (!ok)
+            {
+                retry_lines.push(clock.elapsed(),
+                                 "smoothtrack: can't reconnect yet: " + first_line(why),
+                                 lines);
+                log_lines(lines);
+                // try again in 2 s, but stop at once when tracking is stopped
+                for (int i = 0; i < 20 && !isInterruptionRequested(); i++)
+                    msleep(100);
+                continue;
             }
-            rate.tick(clock.elapsed(), lines);
-            log_lines(lines);
+
+            const qint64 now = clock.elapsed();
+            if (lost_logged)
+            {
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "smoothtrack: reconnected after %lld s",
+                              (long long)((now - lost_at) / 1000));
+                lines.emplace_back(buf);
+                log_lines(lines);
+            }
+            lost_at = -1;
+            rate.start(now);
             continue;
         }
 
-        if (sock->state() != QAbstractSocket::ConnectedState)
+        if (!sock->waitForReadyRead(100))
         {
-            qDebug() << "smoothtrack: socket disconnected:" << sock->errorString();
-            break;
+            if (sock->state() != QAbstractSocket::ConnectedState)
+                continue; // handled at the top of the loop
+
+            // the relay runs in an adb shell, which ends when the phone is unplugged
+            if (platform == PLATFORM_ANDROID && adb && !adb->is_running())
+            {
+                connection_lost(QStringLiteral("the relay on the phone stopped"));
+                continue;
+            }
+
+            rate.tick(clock.elapsed(), lines);
+            log_lines(lines);
+            continue;
         }
 
         bool has_new_pose = false;
@@ -285,10 +436,16 @@ void smoothtrack::run()
         }
     }
 
+    // the worker owns the connection and, on Android, the ADB client
     if (sock)
     {
         sock->abort();
         sock.reset();
+    }
+    if (adb)
+    {
+        adb->stop();
+        adb.reset();
     }
 }
 

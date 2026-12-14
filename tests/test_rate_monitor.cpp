@@ -115,6 +115,62 @@ int main()
         expect(out.empty(), "late first sample is not reported as a gap");
     }
 
+    // data stops while connected: one stale line, then the gap line on resume
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        std::int64_t t = 0;
+        for (; t <= 5000; t += 16)
+            m.sample(t, out);
+        for (std::int64_t u = t; u <= t + 8000; u += 100)
+            m.tick(u, out);
+        m.sample(t + 8016, out);
+        std::size_t stale = 0, gaps = 0;
+        for (auto& s : out)
+        {
+            if (contains(s, "waiting for the phone"))
+                stale++;
+            if (contains(s, "no data for 80"))
+                gaps++;
+        }
+        expect(stale == 1, "one stale line while data is stopped");
+        expect(gaps == 1, "gap line when data resumes");
+    }
+
+    // stale lines are capped too when data stops and starts every few seconds
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        std::int64_t t = 0;
+        for (int round = 0; round < 10; round++)
+        {
+            for (int i = 0; i < 20; i++)
+                m.sample(t += 16, out);
+            for (int i = 0; i < 25; i++)
+                m.tick(t += 100, out);
+        }
+        std::size_t stale = 0;
+        for (auto& s : out)
+            if (contains(s, "waiting for the phone"))
+                stale++;
+        expect(stale >= 3 && stale <= 4, "stale lines at most every 10 s");
+    }
+
+    // line_limiter: first line through, the next ones held back and counted
+    {
+        line_limiter lim(10000);
+        std::vector<std::string> out;
+        lim.push(0, "lost", out);
+        lim.push(1000, "lost", out);
+        lim.push(2000, "lost", out);
+        lim.push(12000, "lost", out);
+        expect(out.size() == 2, "limiter lets one line per interval through");
+        expect(out.size() == 2 && contains(out[1], "2 similar lines not shown"),
+               "limiter counts held back lines");
+    }
+
     if (failures == 0)
         std::puts("rate_monitor: all tests passed");
     return failures == 0 ? 0 : 1;

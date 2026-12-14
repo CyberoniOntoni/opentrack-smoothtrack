@@ -55,18 +55,22 @@ class TestAdbClientPaths(unittest.TestCase):
     def test_stop_gates_reverse_teardown(self):
         with open(ADB_CPP, encoding="utf-8") as f:
             text = f.read()
-        body = _function_source(text, "void adb_client::stop")
-        self.assertIn("reverse_installed && active_port", body)
+        relay_body = _function_source(text, "void adb_client::stop_relay()")
+        self.assertIn("reverse_installed && active_port", relay_body)
+        body = _function_source(text, "void adb_client::stop()")
+        self.assertIn("stop_relay();", body)
         self.assertIn("kill-server", body)
         self.assertIn("started_adb_server", body)
 
     def test_start_verifies_relay_launch(self):
         with open(ADB_CPP, encoding="utf-8") as f:
             text = f.read()
-        body = _function_source(text, "bool adb_client::start")
-        self.assertIn("waitForFinished(400)", body)
-        self.assertIn("collect_qprocess_output", body)
+        body = _function_source(text, "bool adb_client::start(")
         self.assertIn("start-server", body)
+        self.assertIn("start_relay(", body)
+        relay_body = _function_source(text, "bool adb_client::start_relay(")
+        self.assertIn("waitForFinished(400)", relay_body)
+        self.assertIn("collect_qprocess_output", relay_body)
 
     def test_get_device_abi_empty_on_failure(self):
         with open(ADB_CPP, encoding="utf-8") as f:

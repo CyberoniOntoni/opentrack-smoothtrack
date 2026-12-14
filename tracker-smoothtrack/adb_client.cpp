@@ -383,15 +383,52 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
     }
     started_adb_server = !server_already_up;
 
-    if (!check_device(active_adb, error_msg, &active_serial))
+    if (!start_relay(udp_port, tcp_port, error_msg))
     {
         stop();
         return false;
     }
 
+    return true;
+}
+
+bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg)
+{
+    stop_relay();
+
+    if (active_adb.isEmpty() || !QFileInfo::exists(active_adb))
+    {
+        if (error_msg)
+            *error_msg = QObject::tr("ADB executable not found");
+        return false;
+    }
+
+    // returns at once if the server is still up
+    QString err_str;
+    if (!run_adb_cmd(active_adb, {"start-server"}, START_SERVER_TIMEOUT_MS, nullptr, &err_str))
+    {
+        if (error_msg)
+            *error_msg = QObject::tr("Failed to start ADB server: %1")
+                             .arg(err_str.trimmed().isEmpty() ? "Unknown error" : err_str.trimmed());
+        return false;
+    }
+
+    if (!start_relay(udp_port, tcp_port, error_msg))
+    {
+        stop_relay();
+        return false;
+    }
+
+    return true;
+}
+
+bool adb_client::start_relay(int udp_port, int tcp_port, QString* error_msg)
+{
+    if (!check_device(active_adb, error_msg, &active_serial))
+        return false;
+
     if (!setup_reverse(active_adb, tcp_port, tcp_port, active_serial, error_msg))
     {
-        stop();
         return false;
     }
     active_port = tcp_port;
@@ -405,7 +442,6 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
             *error_msg = abi.isEmpty()
                              ? QObject::tr("Could not determine Android ABI (need armv7 or arm64).")
                              : QObject::tr("Unsupported Android ABI '%1' (need armv7 or arm64).").arg(abi);
-        stop();
         return false;
     }
 
@@ -416,7 +452,6 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
             *error_msg = QObject::tr("Relay binary (st-relay-%1) not found.\n"
                                      "Looked in modules/android, libexec/opentrack/android, and Plugins/android.")
                              .arg(suffix);
-        stop();
         return false;
     }
 
@@ -428,7 +463,6 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
         if (error_msg)
             *error_msg = QObject::tr("Failed to push relay binary to Android device: %1")
                              .arg(push_err.trimmed().isEmpty() ? "Transfer error or timeout" : push_err.trimmed());
-        stop();
         return false;
     }
 
@@ -450,7 +484,6 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
             *error_msg = QObject::tr("Failed to start '%1': %2")
                              .arg(active_adb, relay_proc->errorString());
         relay_proc.reset();
-        stop();
         return false;
     }
 
@@ -464,14 +497,13 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
                                    .arg(relay_proc->exitCode())
                              : last_relay_stderr;
         }
-        stop();
         return false;
     }
 
     return true;
 }
 
-void adb_client::stop()
+void adb_client::stop_relay()
 {
     if (relay_proc)
     {
@@ -493,6 +525,15 @@ void adb_client::stop()
         remove_reverse(active_adb, active_port, active_serial);
     }
 
+    reverse_installed = false;
+    active_serial.clear();
+    active_port = 0;
+}
+
+void adb_client::stop()
+{
+    stop_relay();
+
     if (started_adb_server && !active_adb.isEmpty() && QFileInfo::exists(active_adb))
         run_adb_cmd(active_adb, {"kill-server"}, DEFAULT_TIMEOUT_MS);
 
@@ -505,7 +546,19 @@ void adb_client::stop()
 
 bool adb_client::is_running() const
 {
-    return relay_proc && relay_proc->state() == QProcess::Running;
+    if (!relay_proc)
+        return false;
+    // A thread without an event loop never sees the exit on its own;
+    // waitForFinished(0) checks once without blocking.
+    if (relay_proc->state() != QProcess::NotRunning)
+        relay_proc->waitForFinished(0);
+    return relay_proc->state() == QProcess::Running;
+}
+
+void adb_client::move_to_thread(QThread* thread)
+{
+    if (relay_proc)
+        relay_proc->moveToThread(thread);
 }
 
 QString adb_client::relay_stderr()

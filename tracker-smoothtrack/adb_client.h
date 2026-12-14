@@ -14,6 +14,8 @@
 #include <QList>
 #include <memory>
 
+class QThread;
+
 class adb_client
 {
 public:
@@ -43,11 +45,21 @@ public:
     ~adb_client();
 
     bool start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg);
+    // After a lost connection: start the relay again on the device, keeping the
+    // ADB server and the adb path from start(). Call from the thread that owns
+    // this client (see move_to_thread).
+    bool restart(int udp_port, int tcp_port, QString* error_msg);
     void stop();
     bool is_running() const;
     QString relay_stderr();
+    // Hand the relay process to another thread, e.g. the tracker's worker,
+    // which then owns this client. Call from the thread that owns it now.
+    void move_to_thread(QThread* thread);
 
 private:
+    bool start_relay(int udp_port, int tcp_port, QString* error_msg);
+    void stop_relay();
+
     QString active_adb;
     QString active_serial;
     int active_port{0};
