@@ -127,6 +127,12 @@ jobs:
         run: |
           .\.github\workflows\build-windows.bat cmake --build "%GITHUB_WORKSPACE%\build" --config %BUILD_TYPE% --target install
 
+      - name: Run host tests
+        shell: cmd
+        run: |
+          .\.github\workflows\build-windows.bat cl /nologo /EHsc /std:c++17 /W4 /I tracker-smoothtrack tests\test_rate_monitor.cpp /Fo:"%RUNNER_TEMP%\test_rate_monitor.obj" /Fe:"%RUNNER_TEMP%\test_rate_monitor.exe" || exit /b 1
+          "%RUNNER_TEMP%\test_rate_monitor.exe"
+
       - name: Package install tree
         shell: pwsh
         run: |
