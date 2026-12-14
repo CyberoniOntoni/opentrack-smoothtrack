@@ -320,7 +320,7 @@ out:
     return rc;
 }
 
-/* Short datagrams are dropped, longer ones cut to one 48-byte frame, so the
+/* Short and empty datagrams are dropped, longer ones cut to one 48-byte frame, so the
  * PC's fixed-size reads always stay aligned. */
 static int test_poll_frames_only(void)
 {
@@ -376,9 +376,10 @@ static int test_poll_frames_only(void)
     for (int i = 0; i < 56; ++i)
         longpkt[i] = (unsigned char)(100 + i);
 
-    const unsigned char *pkts[3] = { shortpkt, frame, longpkt };
-    const size_t lens[3] = { sizeof(shortpkt), sizeof(frame), sizeof(longpkt) };
-    for (int i = 0; i < 3; ++i)
+    /* an empty datagram must not stop the relay either */
+    const unsigned char *pkts[4] = { shortpkt, shortpkt, frame, longpkt };
+    const size_t lens[4] = { sizeof(shortpkt), 0, sizeof(frame), sizeof(longpkt) };
+    for (int i = 0; i < 4; ++i)
     {
         if (sendto(tx, pkts[i], lens[i], 0, (struct sockaddr *)&uaddr, sizeof(uaddr)) != (ssize_t)lens[i])
         {

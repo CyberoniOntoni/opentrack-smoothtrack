@@ -114,13 +114,15 @@ static int relay_poll_once(int udp_fd, int tcp_fd, char *buf, size_t bufsz)
         return 1;
 
     ssize_t n = recv(udp_fd, buf, bufsz, 0);
-    if (n <= 0)
+    if (n < 0)
     {
-        if (n < 0 && errno == EINTR)
+        if (errno == EINTR)
             return 1;
         return 0;
     }
 
+    /* UDP has no end of stream: 0 is an empty datagram, dropped like any
+     * other datagram too short to hold a pose. */
     if (n < RELAY_FRAME_SIZE)
         return 1;
 
