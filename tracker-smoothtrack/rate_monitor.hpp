@@ -44,6 +44,21 @@ public:
         started = true;
     }
 
+    // after a reconnect: the wait for the first sample isn't a gap, but the
+    // line limits and the current window carry on, so a link that keeps
+    // dropping can't log more and still shows up in the window summary
+    void resume(std::int64_t now)
+    {
+        if (!started)
+        {
+            start(now);
+            return;
+        }
+        last_sample = now;
+        have_sample = false;
+        stale_reported = false;
+    }
+
     // a valid pose arrived
     void sample(std::int64_t now, std::vector<std::string>& out)
     {

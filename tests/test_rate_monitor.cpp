@@ -158,6 +158,42 @@ int main()
         expect(stale >= 3 && stale <= 4, "stale lines at most every 10 s");
     }
 
+    // a link that keeps dropping: resume() after each reconnect keeps the caps
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        std::int64_t t = 0;
+        for (int round = 0; round < 10; round++)
+        {
+            m.resume(t);
+            for (int i = 0; i < 20; i++)
+                m.sample(t += 16, out);
+            for (int i = 0; i < 25; i++)
+                m.tick(t += 100, out);
+            t += 500; // reconnecting
+        }
+        std::size_t stale = 0, gaps = 0;
+        for (auto& s : out)
+        {
+            if (contains(s, "waiting for the phone"))
+                stale++;
+            if (contains(s, "no data for") && !contains(s, "waiting"))
+                gaps++;
+        }
+        expect(stale >= 3 && stale <= 4, "stale lines stay capped across reconnects");
+        expect(gaps == 0, "first sample after a reconnect isn't a gap");
+    }
+
+    // resume() before start() starts the monitor
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.resume(1000);
+        m.sample(1500, out);
+        expect(out.empty(), "resume() on a fresh monitor works like start()");
+    }
+
     // line_limiter: first line through, the next ones held back and counted
     {
         line_limiter lim(10000);

@@ -373,7 +373,7 @@ void smoothtrack::run()
                 log_lines(lines);
             }
             lost_at = -1;
-            rate.start(now);
+            rate.resume(now);
             continue;
         }
 
