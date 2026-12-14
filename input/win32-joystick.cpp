@@ -143,7 +143,7 @@ bool win32_joy_ctx::joy::poll(fn const& f)
 
     if (!di_t::poll_device(joy_handle))
     {
-        eval_once(qDebug() << "joy poll failed" << guid << (void*)(intptr_t)hr);
+        eval_once(qDebug() << "joy poll failed" << guid);
         //(void)joy_handle->Unacquire();
         //Sleep(0);
         return false;
