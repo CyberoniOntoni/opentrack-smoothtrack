@@ -17,6 +17,7 @@
 #include <QTcpServer>
 #include <QThread>
 #include <cmath>
+#include <future>
 #include <memory>
 
 #if defined(OPENTRACK_SMOOTHTRACK_HAVE_USBMUXD)
@@ -27,6 +28,11 @@ extern "C" {
 
 using namespace options;
 
+// SmoothTrack's iOS app always listens on this port for USB connections.
+// It isn't a setting: a wrong value only makes the phone refuse the
+// connection with no clear error. An old saved "port" value is ignored.
+static constexpr quint16 smoothtrack_ios_port = 47047;
+
 enum device_platform
 {
     PLATFORM_IOS = 0,
@@ -36,7 +42,6 @@ enum device_platform
 struct settings : opts
 {
     value<int> platform;
-    value<int> port;           // iOS port (47047)
     value<int> android_port;   // Android port (4242)
     value<QString> adb_path;   // Custom ADB executable path
     value<int> add_yaw, add_pitch, add_roll;
@@ -48,7 +53,6 @@ struct settings : opts
 #else
         , platform(b, "platform", PLATFORM_ANDROID)
 #endif
-        , port(b, "port", 47047)
         , android_port(b, "android-port", 4242)
         , adb_path(b, "adb-path", "")
         , add_yaw(b, "add-yaw", 0)
@@ -71,13 +75,19 @@ protected:
     void run() override;
 
 private:
-    module_status start_ios();
-    module_status start_android();
+    bool connect_ios(bool first, QString* error_detail);
+    bool connect_android(bool first, QString* error_detail);
+    void release_connection();
 
+    // made, used and released on the worker thread only
     std::unique_ptr<QTcpSocket> sock;
-    QTcpServer server;
     std::unique_ptr<adb_client> adb;
+    std::promise<QString> first_connection; // empty when the first connection worked
+    QString adb_exe;
     double last_recv_pose[6]{};
+    // fixed when tracking starts, read by the worker thread
+    int platform = PLATFORM_IOS;
+    quint16 android_port = 4242;
     QMutex mutex;
     settings s;
 };

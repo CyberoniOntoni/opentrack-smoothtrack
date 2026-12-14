@@ -27,7 +27,7 @@ This is a specialized fork of [opentrack](https://github.com/opentrack/opentrack
 3. Open app settings and toggle on **Activate USB Connection**.
 4. In OpenTrack:
    * Set **Input** tracker to **SmoothTrack (USB)**.
-   * Click **`...`** (Settings) and verify the platform is set to **iOS (Apple USB via usbmuxd)** (Default Port: `47047`).
+   * Click **`...`** (Settings) and verify the platform is set to **iOS (Apple USB via usbmuxd)** (it always uses port `47047`).
 5. Click **Start** in OpenTrack.
 
 ### For Android Devices

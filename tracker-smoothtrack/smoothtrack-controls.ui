@@ -78,28 +78,11 @@
         </widget>
        </item>
        <item>
-        <layout class="QHBoxLayout" name="layoutIOSPort">
-         <item>
-          <widget class="QLabel" name="label_ios_port">
-           <property name="text">
-            <string>iOS Port:</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QSpinBox" name="spinPortNumber">
-           <property name="minimum">
-            <number>1</number>
-           </property>
-           <property name="maximum">
-            <number>65535</number>
-           </property>
-           <property name="value">
-            <number>47047</number>
-           </property>
-          </widget>
-         </item>
-        </layout>
+        <spacer name="spacerIOS">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+        </spacer>
        </item>
       </layout>
      </widget>

@@ -22,12 +22,13 @@ def _function_source(text: str, signature: str) -> str:
 
 
 def _start_android_source() -> str:
+    # the Android connection, first and later ones, is made in connect_android
     with open(TRACKER_CPP, encoding="utf-8") as f:
         text = f.read()
-    start = text.find("module_status smoothtrack::start_android")
+    start = text.find("bool smoothtrack::connect_android(")
     if start < 0:
-        raise AssertionError("start_android not found")
-    nxt = text.find("\nmodule_status ", start + 1)
+        raise AssertionError("connect_android not found")
+    nxt = text.find("\n}\n", start + 1)
     return text[start:nxt] if nxt > start else text[start:]
 
 
@@ -47,7 +48,9 @@ class TestAdbClientPaths(unittest.TestCase):
         start = text.find("bool run_adb_cmd")
         self.assertGreaterEqual(start, 0)
         body = text[start : text.find("void kill_device_relay", start)]
-        self.assertIn("waitForStarted", body)
+        self.assertIn("wait_started(", body)
+        helper = _function_source(text, "bool wait_started(")
+        self.assertIn("waitForStarted", helper)
         self.assertIn("Failed to start '%1': %2", body)
         self.assertIn("Process timed out", body)
         self.assertIn("timer.elapsed()", body)
@@ -55,18 +58,22 @@ class TestAdbClientPaths(unittest.TestCase):
     def test_stop_gates_reverse_teardown(self):
         with open(ADB_CPP, encoding="utf-8") as f:
             text = f.read()
-        body = _function_source(text, "void adb_client::stop")
-        self.assertIn("reverse_installed && active_port", body)
+        relay_body = _function_source(text, "void adb_client::stop_relay(")
+        self.assertIn("reverse_installed && active_port", relay_body)
+        body = _function_source(text, "void adb_client::stop(")
+        self.assertIn("stop_relay();", body)
         self.assertIn("kill-server", body)
         self.assertIn("started_adb_server", body)
 
     def test_start_verifies_relay_launch(self):
         with open(ADB_CPP, encoding="utf-8") as f:
             text = f.read()
-        body = _function_source(text, "bool adb_client::start")
-        self.assertIn("waitForFinished(400)", body)
-        self.assertIn("collect_qprocess_output", body)
+        body = _function_source(text, "bool adb_client::start(")
         self.assertIn("start-server", body)
+        self.assertIn("start_relay(", body)
+        relay_body = _function_source(text, "bool adb_client::start_relay(")
+        self.assertIn("waitForFinished(400)", relay_body)
+        self.assertIn("collect_qprocess_output", relay_body)
 
     def test_get_device_abi_empty_on_failure(self):
         with open(ADB_CPP, encoding="utf-8") as f:
@@ -99,19 +106,20 @@ class TestAdbClientPaths(unittest.TestCase):
         self.assertNotIn("Tap Play in SmoothTrack", body)
 
     def test_android_skips_accept_wait_if_relay_not_running(self):
+        # the accept waits in short steps and checks the relay between them,
+        # so a relay that exits doesn't cost the whole 7 s
         body = _start_android_source()
-        running_at = body.find("is_running()")
-        wait_at = body.find("waitForNewConnection")
-        self.assertGreaterEqual(running_at, 0)
+        wait_at = body.find("waitForNewConnection(250)")
         self.assertGreaterEqual(wait_at, 0)
-        self.assertLess(running_at, wait_at)
+        loop = body[wait_at:body.find("nextPendingConnection", wait_at)]
+        self.assertIn("is_running()", loop)
 
     def test_android_accept_timeout_attaches_relay_stderr(self):
         body = _start_android_source()
         wait_at = body.find("waitForNewConnection")
         self.assertGreaterEqual(wait_at, 0)
         after_wait = body[wait_at:]
-        stop_at = after_wait.find("adb->stop()")
+        stop_at = after_wait.find("adb->stop_relay(")
         stderr_at = after_wait.find("relay_stderr()")
         self.assertGreaterEqual(stderr_at, 0)
         self.assertGreaterEqual(stop_at, 0)

@@ -19,7 +19,6 @@ dialog_smoothtrack::dialog_smoothtrack()
     connect(ui.buttonBox, SIGNAL(rejected()), this, SLOT(doCancel()));
 
     tie_setting(s.platform, ui.comboPlatform);
-    tie_setting(s.port, ui.spinPortNumber);
     tie_setting(s.android_port, ui.spinAndroidPortNumber);
     tie_setting(s.adb_path, ui.lineAdbPath);
 
