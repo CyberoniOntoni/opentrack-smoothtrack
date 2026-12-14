@@ -29,7 +29,9 @@
  * and give wrong poses with no error. Forward exactly one frame per datagram:
  * drop shorter ones, and cut longer ones to their first 48 bytes, the same
  * bytes opentrack's own UDP tracker reads. */
-#define RELAY_FRAME_SIZE 48
+#ifndef PACKET_SIZE
+#define PACKET_SIZE 48 /* 6 * sizeof(double) */
+#endif
 
 extern volatile int running;
 
@@ -81,7 +83,7 @@ static int connect_retry(int *tcp_fd, const struct sockaddr_in *addr,
 /* 1 = keep going, 0 = hangup/stop, -1 = poll error */
 static int relay_poll_once(int udp_fd, int tcp_fd, char *buf, size_t bufsz)
 {
-    if (bufsz < RELAY_FRAME_SIZE)
+    if (bufsz < PACKET_SIZE)
         return -1;
 
     struct pollfd pfds[2];
@@ -123,10 +125,10 @@ static int relay_poll_once(int udp_fd, int tcp_fd, char *buf, size_t bufsz)
 
     /* UDP has no end of stream: 0 is an empty datagram, dropped like any
      * other datagram too short to hold a pose. */
-    if (n < RELAY_FRAME_SIZE)
+    if (n < PACKET_SIZE)
         return 1;
 
-    if (send_all(tcp_fd, buf, RELAY_FRAME_SIZE) != 0)
+    if (send_all(tcp_fd, buf, PACKET_SIZE) != 0)
         return 0;
     return 1;
 }
