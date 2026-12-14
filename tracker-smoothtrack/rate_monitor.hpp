@@ -37,6 +37,7 @@ public:
         last_gap_line = now - gap_line_interval_ms;
         reset_window();
         gaps_not_reported = 0;
+        have_sample = false;
         started = true;
     }
 
@@ -46,10 +47,12 @@ public:
         if (!started)
             start(now);
 
+        // the wait for the first sample after connecting isn't a gap in the stream
         const std::int64_t gap = now - last_sample;
-        if (gap > gap_ms)
+        if (have_sample && gap > gap_ms)
             note_gap(now, gap, out);
 
+        have_sample = true;
         last_sample = now;
         samples++;
         tick(now, out);
@@ -124,6 +127,7 @@ private:
     }
 
     bool started = false;
+    bool have_sample = false;
     std::int64_t window_start = 0;
     std::int64_t last_sample = 0;
     std::int64_t last_gap_line = 0;

@@ -105,6 +105,16 @@ int main()
         expect(out.size() == 1 && contains(out[0], "0 samples"), "silent minute is reported");
     }
 
+    // a phone that starts sending a second after connecting is not a gap
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 1000; t <= 50000; t += 16)
+            m.sample(t, out);
+        expect(out.empty(), "late first sample is not reported as a gap");
+    }
+
     if (failures == 0)
         std::puts("rate_monitor: all tests passed");
     return failures == 0 ? 0 : 1;
