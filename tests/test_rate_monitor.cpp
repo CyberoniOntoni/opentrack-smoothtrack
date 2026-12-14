@@ -1,0 +1,121 @@
+// Host test for tracker-smoothtrack/rate_monitor.hpp:
+//   c++ -std=c++17 -I tracker-smoothtrack tests/test_rate_monitor.cpp -o t && ./t
+
+#include "rate_monitor.hpp"
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+static int failures;
+
+static void expect(bool ok, const char* what)
+{
+    if (!ok)
+    {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        failures++;
+    }
+}
+
+static bool contains(const std::string& s, const char* part)
+{
+    return s.find(part) != std::string::npos;
+}
+
+int main()
+{
+    // healthy 60 Hz stream for 10 minutes: not a single line
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 16; t <= 600000; t += 16)
+            m.sample(t, out);
+        expect(out.empty(), "healthy stream logs nothing");
+    }
+
+    // low rate (10 Hz): one summary per minute, nothing else
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 100; t <= 180000; t += 100)
+            m.sample(t, out);
+        expect(out.size() == 3, "low rate gives one summary a minute");
+        expect(!out.empty() && contains(out[0], "10.0/s"), "summary shows the rate");
+    }
+
+    // many gaps close together: gap lines capped to one per 10 s, plus summaries
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        std::int64_t t = 0;
+        // 60 Hz with a 300 ms gap every second, for 60 s
+        while (t < 60000)
+        {
+            for (int i = 0; i < 40; i++)
+            {
+                t += 16;
+                m.sample(t, out);
+            }
+            t += 300;
+            m.sample(t, out);
+        }
+        std::size_t gap_lines = 0, summaries = 0;
+        for (auto& s : out)
+        {
+            if (contains(s, "no data for"))
+                gap_lines++;
+            if (contains(s, "last "))
+                summaries++;
+        }
+        expect(gap_lines >= 5 && gap_lines <= 7, "gap lines capped to about one per 10 s");
+        expect(summaries == 1, "one summary for the minute with gaps");
+        bool counted = false;
+        for (auto& s : out)
+            if (contains(s, "earlier gaps not shown"))
+                counted = true;
+        expect(counted, "skipped gaps are counted");
+    }
+
+    // invalid samples trigger the summary even at a good rate
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 16; t <= 61000; t += 16)
+        {
+            if (t == 1600)
+                m.invalid(t, out);
+            m.sample(t, out);
+        }
+        expect(out.size() == 1 && contains(out[0], "1 invalid samples dropped"),
+               "invalid samples are reported in the summary");
+    }
+
+    // no data at all: tick still closes the window with a 0/s summary
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 100; t <= 60000; t += 100)
+            m.tick(t, out);
+        expect(out.size() == 1 && contains(out[0], "0 samples"), "silent minute is reported");
+    }
+
+    // a phone that starts sending a second after connecting is not a gap
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 1000; t <= 50000; t += 16)
+            m.sample(t, out);
+        expect(out.empty(), "late first sample is not reported as a gap");
+    }
+
+    if (failures == 0)
+        std::puts("rate_monitor: all tests passed");
+    return failures == 0 ? 0 : 1;
+}

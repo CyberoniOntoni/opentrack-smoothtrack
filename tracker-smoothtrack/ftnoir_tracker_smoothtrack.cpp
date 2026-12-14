@@ -7,9 +7,11 @@
  */
 
 #include "ftnoir_tracker_smoothtrack.h"
+#include "rate_monitor.hpp"
 #include "api/plugin-api.hpp"
 
 #include <QDebug>
+#include <QElapsedTimer>
 #include <cmath>
 #include <cstddef>
 #include <iterator>
@@ -104,6 +106,7 @@ module_status smoothtrack::start_ios()
         return error(tr("Can't attach socket to usbmuxd connection — %1").arg(err));
     }
 
+    qDebug() << "smoothtrack: connected to the iOS device over USB";
     sock->moveToThread(this);
     start();
     return status_ok();
@@ -188,6 +191,7 @@ module_status smoothtrack::start_android()
         return error(tr("Failed to accept Android relay connection."));
     }
 
+    qDebug() << "smoothtrack: connected to the Android phone over ADB";
     client->setParent(nullptr);
     client->moveToThread(this);
     sock.reset(client);
@@ -204,8 +208,21 @@ module_status smoothtrack::start_tracker(QFrame*)
         return start_ios();
 }
 
+static void log_lines(std::vector<std::string>& lines)
+{
+    for (const std::string& line : lines)
+        qDebug().noquote() << QString::fromStdString(line);
+    lines.clear();
+}
+
 void smoothtrack::run()
 {
+    QElapsedTimer clock;
+    clock.start();
+    rate_monitor rate;
+    std::vector<std::string> lines;
+    rate.start(clock.elapsed());
+
     while (!isInterruptionRequested() && sock && sock->state() == QAbstractSocket::ConnectedState)
     {
         if (!sock->waitForReadyRead(100))
@@ -215,6 +232,8 @@ void smoothtrack::run()
                 qDebug() << "smoothtrack: socket disconnected:" << sock->errorString();
                 break;
             }
+            rate.tick(clock.elapsed(), lines);
+            log_lines(lines);
             continue;
         }
 
@@ -251,8 +270,13 @@ void smoothtrack::run()
                 for (unsigned i = 0; i < 6; i++)
                     latest_pose[i] = pose[i];
                 has_new_pose = true;
+                rate.sample(clock.elapsed(), lines);
             }
+            else
+                rate.invalid(clock.elapsed(), lines);
         }
+
+        log_lines(lines);
 
         if (has_new_pose)
         {

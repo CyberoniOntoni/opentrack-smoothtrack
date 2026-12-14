@@ -16,10 +16,10 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 
-#include "relay_io.h"
-
 #define PACKET_SIZE 48 // 6 * sizeof(double)
 #define MAX_BUFFER 256
+
+#include "relay_io.h"
 
 volatile int running = 1;
 

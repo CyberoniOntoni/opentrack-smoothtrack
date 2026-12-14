@@ -52,8 +52,8 @@ jobs:
           target: 'desktop'
           arch: win64_msvc2022_64
 
-      # Optional: enables tracker-smoothtrack (PR #2101 SmoothTrack iOS USB).
-      # Skipped gracefully if vcpkg cannot provide libusbmuxd.
+      # Provides libusbmuxd for SmoothTrack iOS USB. A failure here doesn't stop
+      # this step, but packaging below fails if the libusbmuxd DLLs are missing.
       - name: Install libusbmuxd (vcpkg, optional)
         shell: pwsh
         run: |
@@ -64,7 +64,7 @@ jobs:
           }
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libusbmuxd:x64-windows --triplet x64-windows
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "libusbmuxd install failed; SmoothTrack USB module will be skipped"
+            Write-Host "::warning::libusbmuxd install failed; packaging will fail without iOS support"
           }
 
       - uses: nttld/setup-ndk@v1
@@ -293,12 +293,32 @@ jobs:
             }
           }
 
-          $moduleDll = Join-Path $install "modules\opentrack-tracker-smoothtrack.dll"
-          if (Test-Path $moduleDll) {
-            $modItem = Get-Item $moduleDll
-            Write-Host "  [OK] modules\opentrack-tracker-smoothtrack.dll ($($modItem.Length) bytes)"
-          } else {
-            Write-Host "  [WARN] modules\opentrack-tracker-smoothtrack.dll not found in install tree"
+          # The SmoothTrack module and its libusbmuxd runtime DLLs are required:
+          # without the module there is no SmoothTrack input, and without the
+          # DLLs the module builds Android-only and iPhone support is silently lost.
+          # Each entry lists the accepted file names; one of them must be present.
+          $requiredModuleFiles = @(
+            @("opentrack-tracker-smoothtrack.dll"),
+            @("usbmuxd-2.0.dll", "libusbmuxd-2.0.dll", "usbmuxd.dll", "libusbmuxd.dll"),
+            @("plist-2.0.dll", "libplist-2.0.dll", "libplist.dll"),
+            @("imobiledevice-glue-1.0.dll", "libimobiledevice-glue-1.0.dll")
+          )
+          foreach ($names in $requiredModuleFiles) {
+            $found = $null
+            foreach ($n in $names) {
+              $target = Join-Path $install "modules\$n"
+              if ((Test-Path -LiteralPath $target) -and ((Get-Item -LiteralPath $target).Length -gt 0)) {
+                $found = $n
+                break
+              }
+            }
+            if ($found) {
+              $len = (Get-Item -LiteralPath (Join-Path $install "modules\$found")).Length
+              Write-Host "  [OK] modules\$found ($len bytes)"
+            } else {
+              Write-Error "[FAIL] Missing required SmoothTrack artifact in modules\: one of $($names -join ', ')"
+              $verificationFailed = $true
+            }
           }
 
           if ($verificationFailed) {

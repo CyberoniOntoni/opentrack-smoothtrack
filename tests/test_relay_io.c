@@ -320,6 +320,114 @@ out:
     return rc;
 }
 
+/* Short and empty datagrams are dropped, longer ones cut to one 48-byte frame, so the
+ * PC's fixed-size reads always stay aligned. */
+static int test_poll_frames_only(void)
+{
+    int udp = -1, tx = -1, srv = -1, tcp_fd = -1, acc = -1;
+    int rc = 1;
+    struct sockaddr_in addr, uaddr;
+    char buf[256];
+    unsigned char shortpkt[20], frame[48], longpkt[56], got[96];
+
+    g_send_real = 1;
+    udp = socket(AF_INET, SOCK_DGRAM, 0);
+    tx = socket(AF_INET, SOCK_DGRAM, 0);
+    if (udp < 0 || tx < 0)
+    {
+        perror("udp socket");
+        goto out;
+    }
+    memset(&uaddr, 0, sizeof(uaddr));
+    uaddr.sin_family = AF_INET;
+    uaddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(udp, (struct sockaddr *)&uaddr, sizeof(uaddr)) < 0)
+    {
+        perror("bind udp");
+        goto out;
+    }
+    socklen_t ulen = sizeof(uaddr);
+    if (getsockname(udp, (struct sockaddr *)&uaddr, &ulen) < 0)
+    {
+        perror("getsockname udp");
+        goto out;
+    }
+
+    if (make_loopback_listener(&srv, &addr) != 0)
+    {
+        perror("listen frames");
+        goto out;
+    }
+    if (connect_retry(&tcp_fd, &addr, 50, 1000) != 0)
+    {
+        fprintf(stderr, "connect_retry for frames test failed\n");
+        goto out;
+    }
+    acc = accept(srv, NULL, NULL);
+    if (acc < 0)
+    {
+        perror("accept frames");
+        goto out;
+    }
+
+    memset(shortpkt, 0xEE, sizeof(shortpkt));
+    for (int i = 0; i < 48; ++i)
+        frame[i] = (unsigned char)(i + 1);
+    for (int i = 0; i < 56; ++i)
+        longpkt[i] = (unsigned char)(100 + i);
+
+    /* an empty datagram must not stop the relay either */
+    const unsigned char *pkts[4] = { shortpkt, shortpkt, frame, longpkt };
+    const size_t lens[4] = { sizeof(shortpkt), 0, sizeof(frame), sizeof(longpkt) };
+    for (int i = 0; i < 4; ++i)
+    {
+        if (sendto(tx, pkts[i], lens[i], 0, (struct sockaddr *)&uaddr, sizeof(uaddr)) != (ssize_t)lens[i])
+        {
+            perror("sendto");
+            goto out;
+        }
+        if (relay_poll_once(udp, tcp_fd, buf, sizeof(buf)) != 1)
+        {
+            fprintf(stderr, "relay_poll_once stopped on datagram %d\n", i);
+            goto out;
+        }
+    }
+
+    size_t nread = 0;
+    while (nread < sizeof(got))
+    {
+        ssize_t r = recv(acc, got + nread, sizeof(got) - nread, 0);
+        if (r <= 0)
+        {
+            fprintf(stderr, "frames recv failed after %zu bytes\n", nread);
+            goto out;
+        }
+        nread += (size_t)r;
+    }
+    if (memcmp(got, frame, 48) != 0 || memcmp(got + 48, longpkt, 48) != 0)
+    {
+        fprintf(stderr, "relayed frames are not the expected 48-byte frames\n");
+        goto out;
+    }
+
+    /* nothing else may follow: the short datagram and the long one's tail are gone */
+    close_if(&tcp_fd);
+    unsigned char extra;
+    if (recv(acc, &extra, 1, 0) != 0)
+    {
+        fprintf(stderr, "relay sent bytes beyond the two frames\n");
+        goto out;
+    }
+    rc = 0;
+out:
+    close_if(&acc);
+    close_if(&tcp_fd);
+    close_if(&srv);
+    close_if(&udp);
+    close_if(&tx);
+    return rc;
+}
+
 int main(void)
 {
     if (test_send_all_live() != 0)
@@ -329,6 +437,8 @@ int main(void)
     if (test_connect_retry_new_fd_each_attempt() != 0)
         return 1;
     if (test_poll_tcp_hangup() != 0)
+        return 1;
+    if (test_poll_frames_only() != 0)
         return 1;
     return 0;
 }

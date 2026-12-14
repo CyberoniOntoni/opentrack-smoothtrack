@@ -159,6 +159,9 @@ class TestPathEqualityStress(unittest.TestCase):
                 f.write(b"OPENTRACK_EXE" * 10)
             with open(os.path.join(install_dir, "modules", "opentrack-tracker-smoothtrack.dll"), "wb") as f:
                 f.write(b"SMOOTHTRACK_DLL" * 10)
+            for _dll in ("usbmuxd-2.0.dll", "plist-2.0.dll", "imobiledevice-glue-1.0.dll"):
+                with open(os.path.join(install_dir, "modules", _dll), "wb") as f:
+                    f.write(b"MOCK_USBMUXD_RUNTIME_DLL" * 10)
             with open(os.path.join(relay_dest, "st-relay-arm64"), "wb") as f:
                 f.write(b"ARM64" * 10)
             with open(os.path.join(relay_dest, "st-relay-armv7"), "wb") as f:
