@@ -102,7 +102,8 @@ int main()
         m.start(0);
         for (std::int64_t t = 100; t <= 60000; t += 100)
             m.tick(t, out);
-        expect(out.size() == 1 && contains(out[0], "0 samples"), "silent minute is reported");
+        expect(out.size() == 2 && contains(out[0], "waiting for the phone") && contains(out[1], "0 samples"),
+               "silent minute is reported, after one waiting line");
     }
 
     // a phone that starts sending a second after connecting is not a gap
@@ -192,6 +193,26 @@ int main()
         m.resume(1000);
         m.sample(1500, out);
         expect(out.empty(), "resume() on a fresh monitor works like start()");
+    }
+
+    // no data at all after connecting: the waiting line still shows, once
+    {
+        rate_monitor m;
+        std::vector<std::string> out;
+        m.start(0);
+        for (std::int64_t t = 100; t <= 5000; t += 100)
+            m.tick(t, out);
+        std::size_t stale = 0;
+        for (auto& s : out)
+            if (contains(s, "waiting for the phone"))
+                stale++;
+        expect(stale == 1, "waiting line when no data comes after connecting");
+        m.sample(5100, out);
+        bool gap = false;
+        for (auto& s : out)
+            if (contains(s, "no data for") && !contains(s, "waiting"))
+                gap = true;
+        expect(!gap, "first sample after a quiet start isn't a gap");
     }
 
     // line_limiter: first line through, the next ones held back and counted

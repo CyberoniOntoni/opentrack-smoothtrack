@@ -92,9 +92,10 @@ public:
         if (!started)
             return;
 
-        // data stopped while still connected (app paused, phone locked):
-        // say so once, at most every 10 s; the gap line follows when it resumes
-        if (have_sample && !stale_reported && now - last_sample > stale_ms)
+        // no data for 2 s while connected (app paused or not started yet,
+        // phone locked): say so once, at most every 10 s; the gap line
+        // follows when data resumes
+        if (!stale_reported && now - last_sample > stale_ms)
         {
             stale_reported = true;
             if (now - last_stale_line >= gap_line_interval_ms)
