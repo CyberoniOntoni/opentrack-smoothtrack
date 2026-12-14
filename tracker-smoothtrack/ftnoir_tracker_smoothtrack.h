@@ -27,6 +27,11 @@ extern "C" {
 
 using namespace options;
 
+// SmoothTrack's iOS app always listens on this port for USB connections.
+// It isn't a setting: a wrong value only makes the phone refuse the
+// connection with no clear error. An old saved "port" value is ignored.
+static constexpr quint16 smoothtrack_ios_port = 47047;
+
 enum device_platform
 {
     PLATFORM_IOS = 0,
@@ -36,7 +41,6 @@ enum device_platform
 struct settings : opts
 {
     value<int> platform;
-    value<int> port;           // iOS port (47047)
     value<int> android_port;   // Android port (4242)
     value<QString> adb_path;   // Custom ADB executable path
     value<int> add_yaw, add_pitch, add_roll;
@@ -48,7 +52,6 @@ struct settings : opts
 #else
         , platform(b, "platform", PLATFORM_ANDROID)
 #endif
-        , port(b, "port", 47047)
         , android_port(b, "android-port", 4242)
         , adb_path(b, "adb-path", "")
         , add_yaw(b, "add-yaw", 0)

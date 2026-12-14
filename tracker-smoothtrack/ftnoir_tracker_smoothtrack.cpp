@@ -82,7 +82,7 @@ module_status smoothtrack::start_ios()
 {
 #if defined(OPENTRACK_SMOOTHTRACK_HAVE_USBMUXD)
     QString detail;
-    const qintptr fd = connect_usbmuxd(static_cast<uint16_t>(int(s.port)), &detail);
+    const qintptr fd = connect_usbmuxd(smoothtrack_ios_port, &detail);
     if (fd < 0)
     {
         qDebug() << "smoothtrack:" << detail;
@@ -90,9 +90,8 @@ module_status smoothtrack::start_ios()
                         "1. SmoothTrack is running on the iOS device\n"
                         "2. Device is connected via USB and trusted\n"
                         "3. usbmuxd / Apple Mobile Device Support is available\n"
-                        "4. Port matches SmoothTrack USB settings (%1)\n"
-                        "%2")
-                         .arg(int(s.port))
+                        "4. \"Activate USB Connection\" is on in SmoothTrack settings\n"
+                        "%1")
                          .arg(detail));
     }
 
