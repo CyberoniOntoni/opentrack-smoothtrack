@@ -24,6 +24,13 @@
 #define RELAY_IO_SOCKET socket
 #endif
 
+/* One pose = six doubles. The PC reads the TCP stream in fixed 48-byte
+ * frames, so a datagram of any other size would shift every later frame
+ * and give wrong poses with no error. Forward exactly one frame per datagram:
+ * drop shorter ones, and cut longer ones to their first 48 bytes, the same
+ * bytes opentrack's own UDP tracker reads. */
+#define RELAY_FRAME_SIZE 48
+
 extern volatile int running;
 
 static int send_all(int fd, const void *buf, size_t n)
@@ -74,6 +81,9 @@ static int connect_retry(int *tcp_fd, const struct sockaddr_in *addr,
 /* 1 = keep going, 0 = hangup/stop, -1 = poll error */
 static int relay_poll_once(int udp_fd, int tcp_fd, char *buf, size_t bufsz)
 {
+    if (bufsz < RELAY_FRAME_SIZE)
+        return -1;
+
     struct pollfd pfds[2];
     pfds[0].fd = udp_fd;
     pfds[0].events = POLLIN;
@@ -111,7 +121,10 @@ static int relay_poll_once(int udp_fd, int tcp_fd, char *buf, size_t bufsz)
         return 0;
     }
 
-    if (send_all(tcp_fd, buf, (size_t)n) != 0)
+    if (n < RELAY_FRAME_SIZE)
+        return 1;
+
+    if (send_all(tcp_fd, buf, RELAY_FRAME_SIZE) != 0)
         return 0;
     return 1;
 }

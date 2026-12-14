@@ -18,7 +18,6 @@
 
 #include "relay_io.h"
 
-#define PACKET_SIZE 48 // 6 * sizeof(double)
 #define MAX_BUFFER 256
 
 volatile int running = 1;
