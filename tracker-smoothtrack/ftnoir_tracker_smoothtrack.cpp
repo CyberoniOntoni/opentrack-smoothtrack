@@ -259,7 +259,8 @@ bool smoothtrack::reconnect_android(QString* error_detail)
         return false;
     }
 
-    if (!adb->restart(android_port, android_port, error_detail))
+    if (!adb->restart(android_port, android_port, error_detail,
+                      [this] { return isInterruptionRequested(); }))
         return false;
 
     QElapsedTimer waited;

@@ -12,6 +12,7 @@
 #include <QStringList>
 #include <QProcess>
 #include <QList>
+#include <functional>
 #include <memory>
 
 class QThread;
@@ -47,8 +48,10 @@ public:
     bool start(const QString& adb_path, int udp_port, int tcp_port, QString* error_msg);
     // After a lost connection: start the relay again on the device, keeping the
     // ADB server and the adb path from start(). Call from the thread that owns
-    // this client (see move_to_thread).
-    bool restart(int udp_port, int tcp_port, QString* error_msg);
+    // this client (see move_to_thread). While cancelled() returns true, adb
+    // commands stop waiting and restart() fails at once.
+    bool restart(int udp_port, int tcp_port, QString* error_msg,
+                 const std::function<bool()>& cancelled = {});
     void stop();
     bool is_running() const;
     QString relay_stderr();

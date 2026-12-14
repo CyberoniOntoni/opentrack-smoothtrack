@@ -22,6 +22,15 @@
 
 namespace {
 
+// Set by adb_client::restart() for the length of the call, so that a reconnect
+// stops at once when tracking is stopped. Cleanup commands never see it.
+thread_local const std::function<bool()>* t_cancelled = nullptr;
+
+bool cancel_requested()
+{
+    return t_cancelled && (*t_cancelled)();
+}
+
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
 constexpr auto SplitSkipEmpty = Qt::SkipEmptyParts;
 #else
@@ -79,13 +88,31 @@ bool run_adb_cmd(const QString& adb_path, const QStringList& args, int timeout_m
         return false;
     }
 
-    const int remaining = qMax(0, timeout_ms - static_cast<int>(timer.elapsed()));
-    if (!proc.waitForFinished(remaining))
+    // wait in short steps so a reconnect can be stopped
+    bool finished = false;
+    bool cancelled = false;
+    for (;;)
+    {
+        const int remaining = qMax(0, timeout_ms - static_cast<int>(timer.elapsed()));
+        if (proc.waitForFinished(qMin(remaining, 100)) || proc.state() == QProcess::NotRunning)
+        {
+            finished = true;
+            break;
+        }
+        if (timer.elapsed() >= timeout_ms)
+            break;
+        if (cancel_requested())
+        {
+            cancelled = true;
+            break;
+        }
+    }
+    if (!finished)
     {
         proc.kill();
         proc.waitForFinished(200);
         if (stderr_str)
-            *stderr_str = "Process timed out";
+            *stderr_str = cancelled ? "Stopped" : "Process timed out";
         if (exit_code)
             *exit_code = -1;
         return false;
@@ -392,7 +419,8 @@ bool adb_client::start(const QString& adb_path, int udp_port, int tcp_port, QStr
     return true;
 }
 
-bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg)
+bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg,
+                         const std::function<bool()>& cancelled)
 {
     stop_relay();
 
@@ -403,17 +431,28 @@ bool adb_client::restart(int udp_port, int tcp_port, QString* error_msg)
         return false;
     }
 
-    // returns at once if the server is still up
-    QString err_str;
-    if (!run_adb_cmd(active_adb, {"start-server"}, START_SERVER_TIMEOUT_MS, nullptr, &err_str))
+    bool ok = false;
     {
-        if (error_msg)
-            *error_msg = QObject::tr("Failed to start ADB server: %1")
-                             .arg(err_str.trimmed().isEmpty() ? "Unknown error" : err_str.trimmed());
-        return false;
+        // only these steps can be cancelled; cleanup below always runs fully
+        struct cancel_scope
+        {
+            explicit cancel_scope(const std::function<bool()>& f) { t_cancelled = f ? &f : nullptr; }
+            ~cancel_scope() { t_cancelled = nullptr; }
+        } scope(cancelled);
+
+        // returns at once if the server is still up
+        QString err_str;
+        if (!run_adb_cmd(active_adb, {"start-server"}, START_SERVER_TIMEOUT_MS, nullptr, &err_str))
+        {
+            if (error_msg)
+                *error_msg = QObject::tr("Failed to start ADB server: %1")
+                                 .arg(err_str.trimmed().isEmpty() ? "Unknown error" : err_str.trimmed());
+        }
+        else
+            ok = start_relay(udp_port, tcp_port, error_msg);
     }
 
-    if (!start_relay(udp_port, tcp_port, error_msg))
+    if (!ok)
     {
         stop_relay();
         return false;
